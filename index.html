@@ -21,7 +21,8 @@
   .cover{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;background:radial-gradient(circle at 50% 45%,#3B3122 0%,#15120E 50%,#0A0907 100%);z-index:5;transition:opacity .45s}
   .cover.out{opacity:0;pointer-events:none}
   .cover img{width:92px;height:92px;border-radius:22px}
-  .cover b{font:700 22px/1.1 Georgia,'Times New Roman',serif;letter-spacing:.08em}
+  .cover>div:not(.msg)>b{font:700 22px/1.1 Georgia,'Times New Roman',serif;letter-spacing:.08em}
+  .cover .inv{display:inline-block;color:#E3C57A;font:600 11px/1 system-ui,sans-serif;letter-spacing:.42em;margin-bottom:8px;padding-left:.42em}
   .cover small{color:#E3C57A;letter-spacing:.28em;font-size:11px}
   .bar{width:120px;height:3px;border-radius:3px;background:rgba(255,255,255,.15);overflow:hidden}
   .bar i{display:block;height:100%;width:40%;background:#E3C57A;border-radius:3px;animation:sl 1.1s ease-in-out infinite}
@@ -45,7 +46,7 @@
 
 <div class="cover" id="cover">
   <img src="icon-192.png" alt="">
-  <div><b>AL-FATIH</b><br><small>PONCOKUSUMO</small></div>
+  <div><span class="inv">INVENTARIS</span><br><b>AL-FATIH</b><br><small>PONCOKUSUMO</small></div>
   <div class="bar" id="bar"><i></i></div>
   <div class="msg" id="msg">Membuka inventaris…</div>
   <div id="setup" style="display:none;width:100%;display:none;flex-direction:column;align-items:center;gap:12px">
@@ -62,7 +63,7 @@
  *  ATUR SEKALI: tempel URL web app Apps Script (Deploy > URL aplikasi web, berakhiran /exec).
  *  Kalau dikosongkan, app akan menanyakan URL-nya saat pertama dibuka (disimpan di HP itu saja).
  * ============================================================ */
-var APP_URL = 'https://script.google.com/macros/s/AKfycbyA0AGVv35y2YTQmBEZGQIe7hDrkkYJRv1fvEVjVDUR6KiIBsDgTN8Y4GgOQCWUkZEg/exec';
+var APP_URL = '';
 
 var VER = '2026-12-16';
 var $ = function(id){ return document.getElementById(id); };
@@ -88,9 +89,10 @@ function mulai(){
     return;
   }
   simpanCfg(u);
-  var q = new URLSearchParams(location.search), kode = q.get('kode') || q.get('k');
-  frame.src = u + (kode ? '?kode=' + encodeURIComponent(kode) : '');
-  if (kode) history.replaceState(null, '', location.pathname);
+  var q = new URLSearchParams(location.search), kode = q.get('kode') || q.get('k'), buka = (q.get('buka') || '').replace(/[^a-zA-Z]/g, '');
+  var par = []; if (kode) par.push('kode=' + encodeURIComponent(kode)); if (buka) par.push('buka=' + buka);
+  frame.src = u + (par.length ? (u.indexOf('?') >= 0 ? '&' : '?') + par.join('&') : '');
+  if (kode || buka) history.replaceState(null, '', location.pathname);
   setTimeout(function(){ if (!ready) $('msg').textContent = 'Masih memuat… pastikan internet menyala.'; }, 12000);
 }
 $('urlOk').onclick = function(){
