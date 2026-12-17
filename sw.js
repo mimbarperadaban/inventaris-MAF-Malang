@@ -2,7 +2,7 @@
  * - Menyimpan halaman pembungkus supaya app cepat terbuka.
  * - Menerima notifikasi HP (Web Push). Server mengirim "ketukan" tanpa isi;
  *   isi notifikasinya diambil dari web app: <URL /exec>?push=<alamat HP ini>. */
-var VER = 'inv-2026-12-16';
+var VER = 'inv-2026-12-17';
 var FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {
