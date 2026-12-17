@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#15120E">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Inventaris">
+<title>Inventaris Al-Fatih Poncokusumo</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+  /* Halaman pembungkus app: memuat web app Apps Script layar penuh, plus kamera, unduhan,
+     tombol Kembali, dan notifikasi HP (yang tidak bisa dilakukan dari dalam Apps Script). */
+  html,body{margin:0;height:100%;background:#15120E;color:#fff;font:15px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;overflow:hidden}
+  #app{position:fixed;inset:0;width:100%;height:100%;border:0;background:#F4F1EA;opacity:0;transition:opacity .4s}
+  #app.on{opacity:1}
+  .cover{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;background:radial-gradient(circle at 50% 45%,#3B3122 0%,#15120E 50%,#0A0907 100%);z-index:5;transition:opacity .45s}
+  .cover.out{opacity:0;pointer-events:none}
+  .cover img{width:92px;height:92px;border-radius:22px}
+  .cover b{font:700 22px/1.1 Georgia,'Times New Roman',serif;letter-spacing:.08em}
+  .cover small{color:#E3C57A;letter-spacing:.28em;font-size:11px}
+  .bar{width:120px;height:3px;border-radius:3px;background:rgba(255,255,255,.15);overflow:hidden}
+  .bar i{display:block;height:100%;width:40%;background:#E3C57A;border-radius:3px;animation:sl 1.1s ease-in-out infinite}
+  @keyframes sl{from{transform:translateX(-120%)}to{transform:translateX(320%)}}
+  .msg{max-width:340px;color:rgba(255,255,255,.8);font-size:14px}
+  .btn{border:0;border-radius:999px;padding:12px 20px;font:600 15px/1 inherit;background:linear-gradient(135deg,#D9B867,#B8924A);color:#15120E;cursor:pointer}
+  .btn.ghost{background:rgba(255,255,255,.1);color:#fff}
+  input{width:100%;max-width:340px;box-sizing:border-box;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;border-radius:12px;padding:12px;font:inherit}
+  /* kamera scan */
+  #scan{position:fixed;inset:0;z-index:20;background:#000;display:none}
+  #scan.on{display:block}
+  #scan video{width:100%;height:100%;object-fit:cover}
+  #scan .aim{position:absolute;left:12%;right:12%;top:30%;height:30%;border:3px solid #E3C57A;border-radius:18px;box-shadow:0 0 0 100vmax rgba(0,0,0,.45)}
+  #scan .tx{position:absolute;left:0;right:0;top:calc(env(safe-area-inset-top,0px) + 18px);text-align:center;font-weight:600;text-shadow:0 1px 6px #000}
+  #scan .cl{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 28px);transform:translateX(-50%)}
+  #toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 100px);transform:translateX(-50%);background:#15120E;color:#fff;border:1px solid rgba(227,197,122,.4);padding:10px 16px;border-radius:999px;z-index:30;font-size:14px;display:none;max-width:90vw}
+</style>
+</head>
+<body>
+<iframe id="app" title="Inventaris" allow="camera; clipboard-write; fullscreen"></iframe>
+
+<div class="cover" id="cover">
+  <img src="icon-192.png" alt="">
+  <div><b>AL-FATIH</b><br><small>PONCOKUSUMO</small></div>
+  <div class="bar" id="bar"><i></i></div>
+  <div class="msg" id="msg">Membuka inventaris…</div>
+  <div id="setup" style="display:none;width:100%;display:none;flex-direction:column;align-items:center;gap:12px">
+    <input id="urlIn" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+    <button class="btn" id="urlOk">Simpan</button>
+  </div>
+</div>
+
+<div id="scan"><video id="vid" playsinline muted></video><div class="aim"></div><div class="tx">Arahkan ke barcode / QR di label</div><button class="btn ghost cl" id="scanX">Tutup kamera</button></div>
+<div id="toast"></div>
+
+<script>
+/* ============================================================
+ *  ATUR SEKALI: tempel URL web app Apps Script (Deploy > URL aplikasi web, berakhiran /exec).
+ *  Kalau dikosongkan, app akan menanyakan URL-nya saat pertama dibuka (disimpan di HP itu saja).
+ * ============================================================ */
+var APP_URL = '';
+
+var VER = '2026-12-16';
+var $ = function(id){ return document.getElementById(id); };
+var frame = $('app'), appWin = null, ready = false;
+
+function appUrl(){ var u = APP_URL; try { u = localStorage.getItem('inv_app_url') || u; } catch (e) {} return (u || '').trim(); }
+function toast(t){ var el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(function(){ el.style.display = 'none'; }, 2600); }
+function kirim(msg){ if (appWin) try { appWin.postMessage(msg, '*'); } catch (e) {} }
+
+/* Simpan URL app untuk service worker (dipakai saat mengambil isi notifikasi). */
+function simpanCfg(u){
+  if (!('caches' in window)) return;
+  caches.open('inv-cfg').then(function(c){ return c.put('./cfg.json', new Response(JSON.stringify({ app: u }), { headers: { 'Content-Type': 'application/json' } })); }).catch(function(){});
+}
+
+function mulai(){
+  var u = appUrl();
+  if (!/^https:\/\/script\.google\.com\/.+\/exec/.test(u)) {
+    $('bar').style.display = 'none';
+    $('msg').innerHTML = 'Tempel <b>URL aplikasi web</b> inventaris (dari Apps Script → Deploy, berakhiran <b>/exec</b>).';
+    $('setup').style.display = 'flex';
+    $('urlIn').value = u;
+    return;
+  }
+  simpanCfg(u);
+  var q = new URLSearchParams(location.search), kode = q.get('kode') || q.get('k');
+  frame.src = u + (kode ? '?kode=' + encodeURIComponent(kode) : '');
+  if (kode) history.replaceState(null, '', location.pathname);
+  setTimeout(function(){ if (!ready) $('msg').textContent = 'Masih memuat… pastikan internet menyala.'; }, 12000);
+}
+$('urlOk').onclick = function(){
+  var u = $('urlIn').value.trim();
+  if (!/^https:\/\/script\.google\.com\/.+\/exec/.test(u)) { toast('URL harus berakhiran /exec'); return; }
+  try { localStorage.setItem('inv_app_url', u); } catch (e) {}
+  $('setup').style.display = 'none'; $('bar').style.display = ''; $('msg').textContent = 'Membuka inventaris…';
+  mulai();
+};
+
+/* ---------------- pesan dari app (di dalam iframe Apps Script) ---------------- */
+window.addEventListener('message', function(e){
+  if (!/\.googleusercontent\.com$|^https:\/\/script\.google\.com$/.test(e.origin)) return;
+  var d = e.data || {}; if (!d.type || String(d.type).indexOf('mm-') !== 0) return;
+  appWin = e.source;
+  switch (d.type) {
+    case 'mm-hello':
+      ready = true; frame.classList.add('on'); $('cover').classList.add('out');
+      kirim({ type: 'mm-wrapper', ver: VER });
+      kirim({ type: 'mm-notif-state', perm: izin() });
+      if (bukaKode) { kirim({ type: 'mm-kode', kode: bukaKode }); bukaKode = ''; }
+      pasangKembali();
+      break;
+    case 'mm-notif-perm': mintaIzin(); break;
+    case 'mm-push-on': langganan(d.key); break;
+    case 'mm-scan': bukaKamera(); break;
+    case 'mm-download': unduh(d.name, d.dataUrl); break;
+    case 'mm-back-ok': jebak(); break;
+    case 'mm-back-home': keluar(); break;
+    // layar disentuh lagi (lebih dari 2 detik setelah "tekan sekali lagi untuk keluar"): pasang lagi penahan tombol Kembali
+    case 'mm-act': if (!terjebak && (!keluarSiap || Date.now() - keluarT > 2000)) jebak(); break;
+  }
+});
+
+/* ---------------- notifikasi HP ---------------- */
+function izin(){ return ('Notification' in window) && ('serviceWorker' in navigator) ? Notification.permission : 'unsupported'; }
+var swReg = null;
+function sw(){
+  if (swReg) return Promise.resolve(swReg);
+  if (!('serviceWorker' in navigator)) return Promise.reject(new Error('Service worker tidak didukung'));
+  return navigator.serviceWorker.register('sw.js').then(function(){ return navigator.serviceWorker.ready; }).then(function(r){ swReg = r; return r; });
+}
+function mintaIzin(){
+  if (izin() === 'unsupported') {
+    var ios = /iPhone|iPad/.test(navigator.userAgent), pwa = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+    toast(ios && !pwa ? 'Di iPhone: Bagikan → Tambah ke Layar Utama, lalu buka dari ikon app' : 'HP ini belum mendukung notifikasi');
+    kirim({ type: 'mm-notif-state', perm: 'unsupported' }); return;
+  }
+  Notification.requestPermission().then(function(p){ kirim({ type: 'mm-notif-state', perm: p, baru: true }); });
+}
+function b64ToBytes(s){ s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; var r = atob(s), a = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) a[i] = r.charCodeAt(i); return a; }
+function langganan(key){
+  if (izin() !== 'granted' || !key) return;
+  sw().then(function(r){
+    if (!r.pushManager) throw new Error('Push tidak didukung di browser ini');
+    return r.pushManager.getSubscription().then(function(s){
+      // kunci server berubah -> langganan lama dibuang
+      if (s && s.options && s.options.applicationServerKey) {
+        var lama = new Uint8Array(s.options.applicationServerKey), baru = b64ToBytes(key), sama = lama.length === baru.length;
+        for (var i = 0; sama && i < lama.length; i++) if (lama[i] !== baru[i]) sama = false;
+        if (!sama) return s.unsubscribe().then(function(){ return null; });
+      }
+      return s;
+    }).then(function(s){ return s || r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) }); });
+  }).then(function(s){
+    kirim({ type: 'mm-push-sub', endpoint: s.endpoint });
+  }).catch(function(e){
+    kirim({ type: 'mm-push-fail', alasan: (e && e.message) || String(e) });
+  });
+}
+if ('serviceWorker' in navigator) {
+  sw().catch(function(){});
+  navigator.serviceWorker.addEventListener('message', function(e){
+    var d = e.data || {};
+    if (d.type === 'push') kirim({ type: 'mm-push' });
+    else if (d.type === 'open' && d.kode) kirim({ type: 'mm-kode', kode: d.kode });
+  });
+}
+var bukaKode = '';
+
+/* ---------------- kamera scan (barcode label & QR) ---------------- */
+var stream = null, loopOn = false, zx = null;
+function muatZxing(){
+  if (window.ZXing) return Promise.resolve();
+  return new Promise(function(res, rej){ var s = document.createElement('script'); s.src = 'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js'; s.onload = res; s.onerror = function(){ rej(new Error('Pembaca barcode gagal dimuat')); }; document.head.appendChild(s); });
+}
+function hasilScan(t){
+  if (!t) return;
+  tutupKamera();
+  if (navigator.vibrate) navigator.vibrate(80);
+  kirim({ type: 'mm-kode', kode: String(t) });
+}
+function bukaKamera(){
+  $('scan').classList.add('on');
+  var v = $('vid');
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }).then(function(s){
+    stream = s; v.srcObject = s; return v.play();
+  }).then(function(){
+    loopOn = true;
+    if ('BarcodeDetector' in window) {
+      var det = new BarcodeDetector({ formats: ['code_128', 'qr_code', 'code_39', 'ean_13'] });
+      (function tick(){ if (!loopOn) return; det.detect(v).then(function(r){ if (r.length) hasilScan(r[0].rawValue); else setTimeout(tick, 120); }).catch(function(){ setTimeout(tick, 250); }); })();
+    } else {
+      muatZxing().then(function(){
+        zx = new ZXing.BrowserMultiFormatReader();
+        zx.decodeFromVideoElementContinuously(v, function(res){ if (res && loopOn) hasilScan(res.getText()); });
+      }).catch(function(e){ toast(e.message); });
+    }
+  }).catch(function(e){ tutupKamera(); toast('Kamera tidak bisa dibuka: ' + (e.name === 'NotAllowedError' ? 'izin kamera ditolak' : e.message)); });
+}
+function tutupKamera(){
+  loopOn = false;
+  try { if (zx) zx.reset(); } catch (e) {} zx = null;
+  if (stream) stream.getTracks().forEach(function(t){ t.stop(); }); stream = null;
+  $('scan').classList.remove('on');
+}
+$('scanX').onclick = tutupKamera;
+
+/* ---------------- simpan gambar label ---------------- */
+function unduh(name, dataUrl){
+  fetch(dataUrl).then(function(r){ return r.blob(); }).then(function(b){
+    var f = new File([b], name, { type: b.type || 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [f] })) return navigator.share({ files: [f], title: name }).then(function(){ kirim({ type: 'mm-saved', name: name }); });
+    var a = document.createElement('a'), u = URL.createObjectURL(b);
+    a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(u); }, 4000);
+    kirim({ type: 'mm-saved', name: name });
+  }).catch(function(e){ if (!e || e.name !== 'AbortError') toast('Gagal menyimpan gambar'); });
+}
+
+/* ---------------- tombol Kembali HP (Android) ---------------- */
+var terjebak = false, keluarSiap = false;
+/* Satu entri riwayat "jebakan": tombol Kembali diteruskan ke app dulu. Di halaman utama app,
+   jebakan tidak dipasang lagi, jadi tekan Kembali sekali lagi = keluar dari app. */
+function jebak(){ keluarSiap = false; if (terjebak) return; history.pushState({ inv: 1 }, ''); terjebak = true; }
+function pasangKembali(){ jebak(); }
+var keluarT = 0;
+function keluar(){ keluarSiap = true; keluarT = Date.now(); }
+window.addEventListener('popstate', function(){
+  if ($('scan').classList.contains('on')) { tutupKamera(); terjebak = false; jebak(); return; }
+  if (keluarSiap) return;
+  terjebak = false;
+  if (appWin) kirim({ type: 'mm-back' }); else history.back();
+});
+
+mulai();
+</script>
+</body>
+</html>
